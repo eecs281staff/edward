@@ -14,6 +14,9 @@ CHECK_INTERVAL = 60.0
 # how many checks pass between edstem api probes
 API_PROBE_EVERY = 5
 
+# how many checks pass between heartbeat posts.
+HEARTBEAT_EVERY_CHECKS = 60
+
 # how long the stream may go without a frame before it counts as down, in
 # seconds.
 MAX_FRAME_AGE = 3 * 60 * 60.0
@@ -159,7 +162,8 @@ def run() -> None:
 
                 _was_healthy = healthy
 
-            post_heartbeat(problems)
+            if checks % HEARTBEAT_EVERY_CHECKS == 0:
+                post_heartbeat(problems)
         except Exception as exception:
             # slack being unreachable must not kill the canary
             LOG.warning(f"could not post the heartbeat: {exception}")
