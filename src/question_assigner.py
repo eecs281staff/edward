@@ -33,6 +33,11 @@ STAFF_CSV_FILE = "staff.csv"
 # max is always 100, it paginates on >100
 THREAD_PAGE_SIZE = 100
 
+# how long to wait before retrying a failed post, exponential backoff
+INITIAL_POST_RETRY_DELAY_SECONDS = 60.0
+
+MAX_POST_RETRY_DELAY_SECONDS = 300.0
+
 class QuestionAssigner:
     # if on, will skip all posts and questions created by admins,
     # making testing a bit harder
@@ -114,23 +119,39 @@ class QuestionAssigner:
             )
 
         if remaining <= 0:
-            QuestionAssigner.post_if_new(thread, from_backfill)
+            QuestionAssigner.post_with_retry(thread, from_backfill)
             return
 
         LOG.info(f"posting thread {thread.number} in {format_duration(remaining)}")
 
         timer = threading.Timer(
-            remaining, QuestionAssigner.post_from_timer, args=(thread, from_backfill)
+            remaining, QuestionAssigner.post_with_retry, args=(thread, from_backfill)
         )
         timer.daemon = True
         timer.start()
 
     @staticmethod
-    def post_from_timer(thread: StreamThread | ThreadSummary, from_backfill: bool) -> None:
+    def post_with_retry(
+        thread: StreamThread | ThreadSummary,
+        from_backfill: bool,
+        delay: float = INITIAL_POST_RETRY_DELAY_SECONDS,
+    ) -> None:
+        # the backfill skips threads older than the newest stored one, so a failed
+        # post is never picked up again unless it is retried here
         try:
             QuestionAssigner.post_if_new(thread, from_backfill)
         except Exception:
-            LOG.exception(f"could not post thread {thread.number}")
+            LOG.exception(
+                f"could not post thread {thread.number}, retrying in {format_duration(delay)}"
+            )
+
+            timer = threading.Timer(
+                delay,
+                QuestionAssigner.post_with_retry,
+                args=(thread, from_backfill, min(delay * 2, MAX_POST_RETRY_DELAY_SECONDS)),
+            )
+            timer.daemon = True
+            timer.start()
 
     @staticmethod
     def post_if_new(thread: StreamThread | ThreadSummary, from_backfill: bool) -> None:

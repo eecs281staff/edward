@@ -315,7 +315,10 @@ def assign_staff_to_new_questions() -> None:
 
             # the stream does not replay what it sent while we were away, so pick
             # up anything that came in during the drop
-            QuestionAssigner.backfill_missed_questions()
+            try:
+                QuestionAssigner.backfill_missed_questions()
+            except Exception:
+                LOG.exception("could not catch up on missed questions")
 
             continue
 
@@ -325,17 +328,20 @@ def assign_staff_to_new_questions() -> None:
 
         response = recv.unwrap()
 
-        if response.type == NEW_THREAD_TYPE:
-            QuestionAssigner.handle_new_thread(response)
-        elif response.type == THREAD_UPDATE_TYPE:
-            QuestionAssigner.handle_thread_update(response)
-        elif response.type == NEW_COMMENT_TYPE:
-            QuestionAssigner.handle_new_comment(response)
-        elif response.type == THREAD_DELETE_TYPE:
-            QuestionAssigner.handle_thread_delete(response)
-        else:
-            LOG.info(f"skipping received response of type {response.type}")
-            continue
+        try:
+            if response.type == NEW_THREAD_TYPE:
+                QuestionAssigner.handle_new_thread(response)
+            elif response.type == THREAD_UPDATE_TYPE:
+                QuestionAssigner.handle_thread_update(response)
+            elif response.type == NEW_COMMENT_TYPE:
+                QuestionAssigner.handle_new_comment(response)
+            elif response.type == THREAD_DELETE_TYPE:
+                QuestionAssigner.handle_thread_delete(response)
+            else:
+                LOG.info(f"skipping received response of type {response.type}")
+                continue
+        except Exception:
+            LOG.exception(f"could not handle {response.type} frame")
 
 
 
