@@ -355,4 +355,4 @@ if __name__ == "__main__":
 
     canary.start(question_assigner)
 
-    SocketModeHandler(app, settings.SLACK_APP_TOKEN).start()
+    SocketModeHandler(app, settings.SLACK_APP_TOKEN, trace_enabled=True).start()
