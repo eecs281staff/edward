@@ -5,7 +5,8 @@ from zoneinfo import ZoneInfo
 
 from csvparser import DayOfWeek
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s:%(name)s:%(message)s")
+logging.getLogger("slack_bolt.App").setLevel(logging.DEBUG)
 LOG = logging.getLogger("EdwardLogger")
 
 TIMEZONE = ZoneInfo("America/New_York")
