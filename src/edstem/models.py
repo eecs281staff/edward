@@ -170,7 +170,7 @@ class UserReference:
     id: int
     name: str
     role: str
-    course_role: str
+    course_role: str | None
     avatar: str | None
 
 
