@@ -37,14 +37,12 @@ THREAD_DELETE_TYPE = "thread.delete"
 ASK_FOR_HELP_ACTION_ID = "ask_for_help"
 
 # how long to wait before the first reconnect attempt, exponential backoff
-# in seconds
-INITIAL_RECONNECT_DELAY = 1.0
+INITIAL_RECONNECT_DELAY_SECONDS = 1.0
 
-# seconds
-MAX_RECONNECT_DELAY = 60.0
+MAX_RECONNECT_DELAY_SECONDS = 60.0
 
 # prevent rate limiting
-MIN_TOKEN_REFRESH_INTERVAL = 60.0
+MIN_TOKEN_REFRESH_INTERVAL_SECONDS = 60.0
 
 STATUS_COMMAND = "/edward-status"
 
@@ -235,7 +233,7 @@ def refresh_auth_token(stream: Stream) -> None:
     """
     if (
         _last_token_refresh_at is not None
-        and time.monotonic() - _last_token_refresh_at < MIN_TOKEN_REFRESH_INTERVAL
+        and time.monotonic() - _last_token_refresh_at < MIN_TOKEN_REFRESH_INTERVAL_SECONDS
     ):
         return
 
@@ -277,7 +275,7 @@ def assign_staff_to_new_questions() -> None:
     # by the catch up or by the stream, rather than falling between the two
     QuestionAssigner.backfill_missed_questions()
 
-    backoff = INITIAL_RECONNECT_DELAY
+    backoff = INITIAL_RECONNECT_DELAY_SECONDS
 
     while True:
         recv = stream.receive()
@@ -296,7 +294,7 @@ def assign_staff_to_new_questions() -> None:
 
             time.sleep(backoff + random.uniform(0, 1))
 
-            backoff = min(backoff * 2, MAX_RECONNECT_DELAY)
+            backoff = min(backoff * 2, MAX_RECONNECT_DELAY_SECONDS)
 
             stream.close()
 
@@ -322,7 +320,7 @@ def assign_staff_to_new_questions() -> None:
 
             continue
 
-        backoff = INITIAL_RECONNECT_DELAY
+        backoff = INITIAL_RECONNECT_DELAY_SECONDS
 
         canary.note_frame()
 
@@ -353,6 +351,8 @@ if __name__ == "__main__":
     question_assigner = threading.Thread(target=assign_staff_to_new_questions)
     question_assigner.start()
 
-    canary.start(question_assigner)
+    slack_handler = SocketModeHandler(app, settings.SLACK_APP_TOKEN, trace_enabled=True)
 
-    SocketModeHandler(app, settings.SLACK_APP_TOKEN, trace_enabled=True).start()
+    canary.start(question_assigner, slack_handler.client)
+
+    slack_handler.start()

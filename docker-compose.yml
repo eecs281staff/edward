@@ -1,6 +1,7 @@
 services:
   edward:
     build: .
+    init: true
     restart: unless-stopped
     volumes:
       - ./.env:/app/.env:ro

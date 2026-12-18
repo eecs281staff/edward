@@ -1,6 +1,9 @@
+import os
 import threading
 import time
 from datetime import datetime
+
+from slack_sdk.socket_mode.builtin import SocketModeClient
 
 from common import LOG, TIMEZONE, format_duration
 from edstem_client import ed_client
@@ -8,8 +11,7 @@ from env import settings
 from slack_app import app
 from version import __version__
 
-# seconds between health checks
-CHECK_INTERVAL = 60.0
+CHECK_INTERVAL_SECONDS = 60.0
 
 # how many checks pass between edstem api probes
 API_PROBE_EVERY = 5
@@ -17,13 +19,17 @@ API_PROBE_EVERY = 5
 # how many checks pass between heartbeat posts.
 HEARTBEAT_EVERY_CHECKS = 60
 
-# how long the stream may go without a frame before it counts as down, in
-# seconds.
-MAX_FRAME_AGE = 3 * 60 * 60.0
+# how long the stream may go without a frame before it counts as down
+MAX_FRAME_AGE_SECONDS = 3 * 60 * 60.0
 
-# how long the stream may fail to reconnect before it counts as down, in
-# seconds.
-MAX_STREAM_DOWN = 300.0
+# how long the stream may fail to reconnect before it counts as down
+MAX_STREAM_DOWN_SECONDS = 300.0
+
+# how long the slack socket may go without a pong before it counts as down
+MAX_SLACK_PONG_AGE_SECONDS = 60.0
+
+# how long the slack socket may stay down before edward restarts
+MAX_SLACK_DOWN_SECONDS = 300.0
 
 _started_at = time.monotonic()
 
@@ -36,6 +42,10 @@ _stream_down_since: float | None = None
 
 # the stream thread, so the canary can notice it die
 _stream_thread: threading.Thread | None = None
+
+_slack_client: SocketModeClient | None = None
+
+_slack_down_since: float | None = None
 
 # result of the most recent api probe
 _api_problem: str | None = None
@@ -91,6 +101,46 @@ def probe_api() -> str | None:
     return None
 
 
+def slack_connected() -> bool:
+    session = _slack_client.current_session if _slack_client is not None else None
+
+    if session is None or not session.is_active() or session.last_ping_pong_time is None:
+        return False
+
+    return time.time() - session.last_ping_pong_time < MAX_SLACK_PONG_AGE_SECONDS
+
+
+def restart(reason: str) -> None:
+    LOG.error(f"restarting: {reason}")
+
+    try:
+        app.client.chat_postMessage(
+            channel=settings.SLACK_CANARY_CHANNEL_ID,
+            text=f"<!channel> Edward is restarting: {reason}",
+        )
+    except Exception as exception:
+        LOG.warning(f"could not post the restart notice: {exception}")
+
+    # restart docker process
+    os._exit(1)
+
+
+def check_slack() -> None:
+    global _slack_down_since
+
+    if slack_connected():
+        _slack_down_since = None
+        return
+
+    if _slack_down_since is None:
+        _slack_down_since = time.monotonic()
+
+    down_for = time.monotonic() - _slack_down_since
+
+    if down_for >= MAX_SLACK_DOWN_SECONDS:
+        restart(f"the Slack socket has been down for {format_duration(down_for)}")
+
+
 def find_problems() -> list[str]:
     problems = []
 
@@ -100,7 +150,7 @@ def find_problems() -> list[str]:
     if _stream_down_since is not None:
         down_for = time.monotonic() - _stream_down_since
 
-        if down_for >= MAX_STREAM_DOWN:
+        if down_for >= MAX_STREAM_DOWN_SECONDS:
             problems.append(
                 f"cannot reach the Edstem stream, down {format_duration(down_for)},"
                 " new Edstem questions are not being assigned"
@@ -110,12 +160,12 @@ def find_problems() -> list[str]:
     if _last_frame_at is None:
         age = time.monotonic() - _started_at
 
-        if age >= MAX_FRAME_AGE:
+        if age >= MAX_FRAME_AGE_SECONDS:
             problems.append(f"no Edstem frames since starting {format_duration(age)} ago")
     else:
         age = time.monotonic() - _last_frame_at
 
-        if age >= MAX_FRAME_AGE:
+        if age >= MAX_FRAME_AGE_SECONDS:
             problems.append(f"no Edstem frames for {format_duration(age)}")
 
     if _api_problem is not None:
@@ -152,6 +202,8 @@ def run() -> None:
         if checks % API_PROBE_EVERY == 0:
             _api_problem = probe_api()
 
+        check_slack()
+
         problems = find_problems()
 
         healthy = not problems
@@ -170,12 +222,14 @@ def run() -> None:
 
         checks += 1
 
-        time.sleep(CHECK_INTERVAL)
+        time.sleep(CHECK_INTERVAL_SECONDS)
 
 
-def start(stream_thread: threading.Thread) -> None:
-    global _stream_thread
+def start(stream_thread: threading.Thread, slack_client: SocketModeClient) -> None:
+    global _stream_thread, _slack_client
 
     _stream_thread = stream_thread
+
+    _slack_client = slack_client
 
     threading.Thread(target=run, daemon=True).start()
